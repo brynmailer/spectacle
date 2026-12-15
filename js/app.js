@@ -83,6 +83,7 @@ let model = {
     lockedTrace: null,
     lockedTraceActions: null,
     showStateDiffsInSelection: false,
+    actionFilterText: "",
     copyLinkPressCooldown: false,
     invariantExprToCheck: "",
     invariantViolated: false,
@@ -672,7 +673,91 @@ function componentChooseConfig(hidden) {
 }
 
 
+// Whitespace-separated, case-insensitive terms from the action filter box.
+function actionFilterTerms() {
+    return model.actionFilterText.toLowerCase().split(/\s+/).filter(t => t.length > 0);
+}
+
+// An action choice matches when its full label, e.g. "Fail(c1,503)", contains every term.
+function actionChoiceMatchesFilter(actionLabel, quantBounds, terms) {
+    if (terms.length === 0) {
+        return true;
+    }
+    let label = getActionLabelText(actionLabel, quantBounds);
+    let text = (label.name + label.params).toLowerCase();
+    return terms.every(t => text.includes(t));
+}
+
+// The next-state choices that match the filter, as {state, quant_bound} objects.
+function filteredNextStateChoices() {
+    let nextStates = model.currNextStates;
+    if (nextStates instanceof Array || model.currTrace.length === 0) {
+        return [];
+    }
+    let terms = actionFilterTerms();
+    let choices = [];
+    for (const [actionId, nextStatesForAction] of Object.entries(nextStates)) {
+        let action = model.actions[actionId];
+        for (const st of nextStatesForAction) {
+            if (actionChoiceMatchesFilter(action.name, st["quant_bound"], terms)) {
+                choices.push(st);
+            }
+        }
+    }
+    return choices;
+}
+
+function chooseFilteredNextState(st) {
+    model.actionFilterText = "";
+    chooseNextState(st["state"].fingerprint(), hashQuantBounds(st["quant_bound"]));
+}
+
+function componentActionFilter() {
+    let filterActive = actionFilterTerms().length > 0;
+    let matches = filterActive ? filteredNextStateChoices() : [];
+    let status = "";
+    if (filterActive) {
+        status = matches.length === 1 ? "1 match, Enter to take it" : `${matches.length} matches`;
+    }
+    return m("div", { class: "action-filter", hidden: model.currTrace.length === 0 || model.errorInfo !== null }, [
+        m("input", {
+            id: "action-filter-input",
+            class: "form-control form-control-sm",
+            type: "search",
+            autocomplete: "off",
+            placeholder: "Filter actions, e.g. PutObject c1  ( / to focus )",
+            value: model.actionFilterText,
+            oninput: e => { model.actionFilterText = e.target.value; },
+            onkeydown: e => {
+                if (e.key === "Enter") {
+                    let choices = filteredNextStateChoices();
+                    if (filterActive && choices.length === 1) {
+                        e.redraw = false;
+                        chooseFilteredNextState(choices[0]);
+                    }
+                } else if (e.key === "Escape") {
+                    if (model.actionFilterText.length > 0) {
+                        model.actionFilterText = "";
+                    } else {
+                        e.target.blur();
+                    }
+                }
+            }
+        }),
+        m("span", { class: "action-filter-status" }, status)
+    ]);
+}
+
 function componentNextStateChoiceElementForAction(ind, actionLabel, nextStatesForAction) {
+    let filterTerms = actionFilterTerms();
+    if (filterTerms.length > 0) {
+        nextStatesForAction = nextStatesForAction.filter(st =>
+            actionChoiceMatchesFilter(actionLabel, st["quant_bound"], filterTerms));
+        if (nextStatesForAction.length === 0) {
+            return null;
+        }
+    }
+
     let actionDisabled = (nextStatesForAction.length === 0);
 
     // stateObj = nextStatesForAction[0];
@@ -1141,6 +1226,9 @@ function componentNextStateChoices(nextStates) {
             let i = 0;
             let action = model.actions[actionId];
             for (const state of nextStatesForAction) {
+                if (!actionChoiceMatchesFilter(action.name, state["quant_bound"], actionFilterTerms())) {
+                    continue;
+                }
                 // let nextStateElem = componentNextStateChoiceElement(state, i, action.name);
                 let nextStateElem = componentNextStateChoiceElement(state, i, action.name, diffOnly);
                 nextStateElems.push(nextStateElem);
@@ -1155,7 +1243,9 @@ function componentNextStateChoices(nextStates) {
             let action = model.actions[actionId];
 
             let nextStateElem = componentNextStateChoiceElementForAction(i, action.name, nextStatesForAction);
-            nextStateElems.push(nextStateElem);
+            if (nextStateElem !== null) {
+                nextStateElems.push(nextStateElem);
+            }
 
             // for (const state of nextStatesForAction.slice(0, 1)) {
             //     let nextStateElem = componentNextStateChoiceElement(state, i, action.name);
@@ -3135,6 +3225,7 @@ function stateSelectionPane(hidden){
 
     return m("div", {id: "state-choices-pane", hidden: hidden}, [
         fullNextStatesSwitch,
+        componentActionFilter(),
         model.traceLoadingInProgress || model.traceLoadingError
             ? m("div", {style: "padding:20px;color:gray;"}, "Waiting for trace to load...")
             : stateChoicesDiv,
@@ -4395,6 +4486,16 @@ function handleKeyboardNavigation(event) {
         console.log("newLoc", newLoc);
         window.location.href = newLoc;
         return;
+    }
+
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        let filterInput = document.getElementById("action-filter-input");
+        if (filterInput && filterInput.offsetParent !== null) {
+            event.preventDefault();
+            filterInput.focus();
+            filterInput.select();
+            return;
+        }
     }
 
     if (event.key === 'ArrowLeft' && model.currTrace.length > 1) {

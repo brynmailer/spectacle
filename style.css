@@ -1099,6 +1099,22 @@ body {
     margin-top:5px;
     font-size:14px;
   }
+  .action-filter{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    margin:8px 10px 0 10px;
+  }
+  .action-filter input{
+    max-width:420px;
+    font-family:monospace;
+    font-size:12px;
+  }
+  .action-filter-status{
+    color:#777;
+    font-size:12px;
+    white-space:nowrap;
+  }
 .fancy {animation:fade-in 0.5s;}
 @keyframes fade-in {
 	from {opacity:0.6;}
